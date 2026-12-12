@@ -69,7 +69,7 @@ if [[ ! -s "$keys/key.p12" ]]; then
     -keysize 2048 -validity 10000 -dname 'CN=SanHeHuey TV'
 fi
 apksigner sign --ks "$keys/key.p12" --ks-key-alias sanhehuey-tv \
-  --ks-pass "file:$keys/password" --key-pass "file:$keys/password" \
+  --ks-pass "file:$keys/password" \
   --out "$tmp/signed.apk" "$tmp/aligned.apk"
 apksigner verify --verbose "$tmp/signed.apk"
 install -m 600 "$tmp/signed.apk" out/sanhehuey-tv.apk
