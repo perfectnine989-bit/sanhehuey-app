@@ -80,12 +80,15 @@ class AppModel(private val ctx: Context, private val scope: CoroutineScope) {
 
     private suspend fun fetchTvConfig(name: String): JSONObject? {
         error = null
-        if (BuildConfig.TV_SECRET.isBlank()) {
+        val secret = runCatching {
+            ctx.assets.open("tv_provisioning.txt").bufferedReader().use { it.readText().trim() }
+        }.getOrNull().orEmpty().ifBlank { BuildConfig.TV_SECRET }
+        if (secret.isBlank()) {
             error = "Эта сборка не настроена владельцем VPN"
             return null
         }
         val r = withContext(Dispatchers.IO) {
-            runCatching { Api.tvConnect(BuildConfig.TV_SECRET, Store.tvDeviceId(ctx), name) }.getOrNull()
+            runCatching { Api.tvConnect(secret, Store.tvDeviceId(ctx), name) }.getOrNull()
         }
         if (r == null) {
             error = "Нет связи с сервером"
