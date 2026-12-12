@@ -117,7 +117,6 @@ class AppModel(private val ctx: Context, private val scope: CoroutineScope) {
             connectedAt = CdnVpnService.connectedAt.takeIf { it > 0L } ?: System.currentTimeMillis()
             cdnNode = CdnVpnService.activeNode
         }
-        mode = Mode.Global
         screen = if (tvName.isBlank()) Screen.Login else Screen.Main
         scope.launch { trafficLoop() }
     }

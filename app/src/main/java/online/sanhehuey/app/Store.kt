@@ -42,7 +42,7 @@ object Store {
         return id
     }
     fun mode(ctx: Context): Mode =
-        if (ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).getString("mode", "smart") == "global")
+        if (ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).getString("mode", "global") == "global")
             Mode.Global else Mode.Smart
     fun saveMode(ctx: Context, mode: Mode) {
         ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE)

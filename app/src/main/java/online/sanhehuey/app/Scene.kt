@@ -102,7 +102,7 @@ fun SceneBackground(palette: Palette, isOn: Boolean, time: State<Float>) {
                     0.55f to Color.Transparent,
                     1f to Color.Black.copy(alpha = 0.75f),
                     center = Offset(size.width / 2f, size.height / 2f),
-                    radius = size.height * 0.78f
+                    radius = maxOf(size.height * 0.78f, size.width * 0.63f)
                 )
             )
         }
@@ -123,7 +123,7 @@ private fun DragonAura(palette: Palette) {
         Box(
             Modifier
                 .align(Alignment.Center)
-                .offset(x = maxWidth * 0.02f, y = maxHeight * 0.06f)
+                .offset(x = if (maxWidth > maxHeight) -maxWidth * 0.20f else maxWidth * 0.02f, y = maxHeight * 0.06f)
                 .size(h / 2, h)
                 .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
                 .drawWithContent {

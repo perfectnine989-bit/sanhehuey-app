@@ -28,7 +28,7 @@ class MainActivity : ComponentActivity() {
         m.requestVpnPermission = { intent -> vpnPermission.launch(intent) }
         model = m
 
-        setContent { TvRoot(m) }
+        setContent { AppRoot(m, version) }
         m.start()
     }
 

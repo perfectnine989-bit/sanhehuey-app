@@ -73,7 +73,7 @@ private fun DrawScope.comet(color: Color, length: Float, width: Float, diameter:
 }
 
 @Composable
-fun PowerButton(status: VpnStatus, palette: Palette, time: State<Float>, onClick: () -> Unit) {
+fun PowerButton(status: VpnStatus, palette: Palette, time: State<Float>, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val haptic = LocalHapticFeedback.current
     val source = remember { MutableInteractionSource() }
     val pressed by source.collectIsPressedAsState()
@@ -105,12 +105,13 @@ fun PowerButton(status: VpnStatus, palette: Palette, time: State<Float>, onClick
 
     Box(
         contentAlignment = Alignment.Center,
-        modifier = Modifier
+        modifier = modifier
             .size(300.dp)
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
             }
+            .tvFocusRing(CircleShape)
             .clickable(interactionSource = source, indication = null) {
                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                 onClick()

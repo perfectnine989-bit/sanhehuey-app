@@ -50,7 +50,8 @@ private data class AppEntry(val pkg: String, val label: String)
 private fun loadApps(ctx: Context): List<AppEntry> {
     val pm = ctx.packageManager
     val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-    return pm.queryIntentActivities(intent, 0)
+    val tvIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LEANBACK_LAUNCHER)
+    return (pm.queryIntentActivities(intent, 0) + pm.queryIntentActivities(tvIntent, 0))
         .map { AppEntry(it.activityInfo.packageName, it.loadLabel(pm).toString()) }
         .filter { it.pkg != ctx.packageName }
         .distinctBy { it.pkg }
@@ -73,13 +74,13 @@ fun AppsScreen(model: AppModel, palette: Palette) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             T(
                 "‹ Назад", 15, font = Th.title, color = palette.light,
-                modifier = Modifier.clickable { model.closeApps() }.padding(vertical = 8.dp, horizontal = 4.dp)
+                modifier = Modifier.tvFocusRing(RoundedCornerShape(8.dp)).clickable { model.closeApps() }.padding(vertical = 8.dp, horizontal = 4.dp)
             )
             Spacer(Modifier.weight(1f))
             if (selected.isNotEmpty()) {
                 T(
                     "Сбросить", 14, color = Th.muted,
-                    modifier = Modifier.clickable { model.clearDirectApps() }.padding(vertical = 8.dp, horizontal = 4.dp)
+                    modifier = Modifier.tvFocusRing(RoundedCornerShape(8.dp)).clickable { model.clearDirectApps() }.padding(vertical = 8.dp, horizontal = 4.dp)
                 )
             }
         }
@@ -152,6 +153,7 @@ private fun AppRow(app: AppEntry, on: Boolean, onClick: () -> Unit) {
         modifier = Modifier
             .fillMaxWidth()
             .glass(RoundedCornerShape(20.dp))
+            .tvFocusRing(RoundedCornerShape(20.dp))
             .clickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 10.dp)
     ) {

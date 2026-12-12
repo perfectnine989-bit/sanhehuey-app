@@ -1,6 +1,19 @@
 package online.sanhehuey.app
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.unit.sp
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.border
@@ -10,6 +23,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -52,11 +66,14 @@ fun AppRoot(model: AppModel, version: String) {
     val glow by animateColorAsState(target.glow, tween(800), label = "glow")
     val palette = Palette(main, light, glow)
     var profileTab by remember { mutableStateOf(false) }
+    BackHandler(enabled = model.appsPage || profileTab) {
+        if (model.appsPage) model.closeApps() else profileTab = false
+    }
 
     Box(Modifier.fillMaxSize()) {
         SceneBackground(palette, model.status == VpnStatus.On, time)
 
-        Column(Modifier.fillMaxSize().systemBarsPadding()) {
+        Column(Modifier.fillMaxSize().systemBarsPadding().padding(horizontal = 24.dp, vertical = 10.dp)) {
             Header(palette, Modifier.padding(horizontal = 20.dp).padding(top = 8.dp))
 
             Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -65,8 +82,7 @@ fun AppRoot(model: AppModel, version: String) {
                         Spinner(Th.goldLight, 28.dp)
                     }
                     Screen.Login -> LoginScreen(model)
-                    Screen.Gate -> GateScreen(model, palette)
-                    Screen.Keys -> KeysScreen(model, palette)
+                    Screen.Gate, Screen.Keys -> LoginScreen(model)
                     Screen.Main ->
                         if (model.appsPage) AppsScreen(model, palette)
                         else if (profileTab) ProfileScreen(model, palette, version)
@@ -83,9 +99,9 @@ fun AppRoot(model: AppModel, version: String) {
                         profileTab = it
                     },
                     tint = palette.main.copy(alpha = 0.14f),
-                    height = 52.dp,
+                    height = 44.dp,
                     corner = 26.dp,
-                    modifier = Modifier.padding(horizontal = 24.dp).padding(bottom = 6.dp)
+                    modifier = Modifier.align(Alignment.CenterHorizontally).widthIn(max = 440.dp).padding(bottom = 4.dp)
                 ) { isProfile, isSelected ->
                     val color = if (isSelected) palette.light else Th.muted
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -121,69 +137,59 @@ private fun HomeScreen(model: AppModel, palette: Palette, time: State<Float>) {
         else -> Color(0xFFFFC25A)
     }
 
-    Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
-        // Кнопка занимает всё свободное место и уменьшается на маленьких экранах
-        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-            val fit = minOf(1f, maxHeight / 300.dp, maxWidth / 300.dp)
+    val powerFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { powerFocus.requestFocus() }
+    Row(
+        Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(24.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        BoxWithConstraints(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
+            val fit = minOf(1.45f, maxHeight / 320.dp, maxWidth / 320.dp)
             Box(
-                Modifier
-                    .requiredSize(300.dp)
-                    .graphicsLayer {
-                        scaleX = fit
-                        scaleY = fit
-                    }
+                Modifier.requiredSize(300.dp).graphicsLayer {
+                    scaleX = fit
+                    scaleY = fit
+                }
             ) {
-                PowerButton(status, palette, time) { model.toggle() }
+                PowerButton(status, palette, time, Modifier.focusRequester(powerFocus)) { model.toggle() }
             }
         }
-
         Column(
+            modifier = Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState()),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(5.dp),
-            modifier = Modifier.heightIn(min = 84.dp).padding(horizontal = 20.dp)
+            verticalArrangement = Arrangement.Center
         ) {
             T(statusText, 21, font = Th.title, color = statusColor, tracking = 4f, shadow = statusShadow, maxLines = 1)
+            Spacer(Modifier.height(6.dp))
             NeonBanner(palette.glow, if (status == VpnStatus.On) model.connectedAt else 0L, time)
-
+            Spacer(Modifier.height(6.dp))
             if (status == VpnStatus.On && model.connectedAt > 0L) {
                 val now by produceState(System.currentTimeMillis()) {
-                    while (true) {
-                        delay(1000)
-                        value = System.currentTimeMillis()
-                    }
+                    while (true) { delay(1000); value = System.currentTimeMillis() }
                 }
-                T(clock(now - model.connectedAt), 16, color = Th.goldLight, shadow = statusShadow)
+                T(clock(now - model.connectedAt), 18, color = Th.goldLight, shadow = statusShadow)
             } else {
                 T("Нажми на кнопку, чтобы подключиться", 14, color = Th.muted, shadow = statusShadow, align = TextAlign.Center)
             }
-            model.error?.let {
-                T(it, 12, color = Th.crimson, align = TextAlign.Center, maxLines = 3)
+            model.error?.let { T(it, 13, color = Th.crimson, align = TextAlign.Center, maxLines = 3) }
+            Spacer(Modifier.height(16.dp))
+            SectionTitle("РЕЖИМ РАБОТЫ")
+            Spacer(Modifier.height(10.dp))
+            GlassSegmented(
+                items = listOf(Mode.Smart, Mode.Global),
+                selected = model.mode,
+                onSelect = { model.selectMode(it) },
+                tint = palette.main.copy(alpha = 0.14f),
+                height = 54.dp, corner = 22.dp
+            ) { mode, isSelected ->
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    T(mode.title, 14, font = Th.title, color = if (isSelected) Color.White else Th.text, maxLines = 1)
+                    T(mode.caption, 11, color = if (isSelected) Color.White.copy(alpha = 0.85f) else Th.muted, maxLines = 1)
+                }
             }
+            TrafficStrip(model, palette, Modifier.padding(top = 12.dp, bottom = 8.dp))
         }
-
-        Spacer(Modifier.height(10.dp))
-        SectionTitle("РЕЖИМ РАБОТЫ", Modifier.padding(horizontal = 24.dp))
-        Spacer(Modifier.height(10.dp))
-
-        GlassSegmented(
-            items = listOf(Mode.Smart, Mode.Global),
-            selected = model.mode,
-            onSelect = { model.selectMode(it) },
-            tint = palette.main.copy(alpha = 0.14f),
-            height = 62.dp,
-            corner = 22.dp,
-            modifier = Modifier.padding(horizontal = 20.dp)
-        ) { mode, isSelected ->
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                T(mode.title, 14, font = Th.title, color = if (isSelected) Color.White else Th.text, maxLines = 1)
-                T(
-                    mode.caption, 11,
-                    color = if (isSelected) Color.White.copy(alpha = 0.85f) else Th.muted, maxLines = 1
-                )
-            }
-        }
-
-        TrafficStrip(model, palette, Modifier.padding(horizontal = 20.dp).padding(top = 12.dp, bottom = 12.dp))
     }
 }
 
@@ -191,89 +197,55 @@ private fun HomeScreen(model: AppModel, palette: Palette, time: State<Float>) {
 
 @Composable
 private fun LoginScreen(model: AppModel) {
+    var nick by remember { mutableStateOf("") }
+    val fieldFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { fieldFocus.requestFocus() }
     Box(Modifier.fillMaxSize().padding(horizontal = 20.dp), contentAlignment = Alignment.Center) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            modifier = Modifier
-                .fillMaxWidth()
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(22.dp),
+            modifier = Modifier.widthIn(max = 680.dp).fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .glass(RoundedCornerShape(30.dp))
-                .padding(vertical = 26.dp, horizontal = 18.dp)
+                .padding(vertical = 22.dp, horizontal = 24.dp)
         ) {
-            Avatar(Th.telegram)
-            Spacer(Modifier.height(14.dp))
-            T("BossTriad", 28, font = Th.hero, brush = Th.goldBrush, maxLines = 1)
-            Spacer(Modifier.height(6.dp))
-            T(
-                "Войди через Telegram. Ключи подтянутся сами, ничего импортировать не нужно.",
-                13, color = Th.muted, align = TextAlign.Center
-            )
-            Spacer(Modifier.height(16.dp))
-            GlassButton(
-                if (model.loginWaiting) "Жду подтверждения в Telegram…" else "Войти через Telegram",
-                tint = Th.telegram.copy(alpha = 0.32f),
-                loading = model.loginWaiting
-            ) { model.login() }
-
-            if (model.loginWaiting) {
-                Spacer(Modifier.height(8.dp))
-                T(
-                    "Открой Telegram и нажми Start у бота, потом вернись сюда.",
-                    12, color = Th.muted, align = TextAlign.Center
-                )
+            Column(Modifier.weight(0.7f), horizontalAlignment = Alignment.CenterHorizontally) {
+                Avatar(Th.goldLight)
+                Spacer(Modifier.height(12.dp))
+                T("BossTriad", 28, font = Th.hero, brush = Th.goldBrush, maxLines = 1)
+                T("Семейный доступ", 15, color = Th.muted, align = TextAlign.Center)
             }
-            model.loginError?.let {
+            Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                T("Введи свой никнейм", 19, font = Th.title, align = TextAlign.Center)
                 Spacer(Modifier.height(8.dp))
-                T(it, 12, color = Th.crimson, align = TextAlign.Center)
-            }
-        }
-    }
-}
-
-// ---------- Подписка не активна ----------
-
-@Composable
-private fun GateScreen(model: AppModel, palette: Palette) {
-    val s = model.state
-    Box(Modifier.fillMaxSize().padding(horizontal = 20.dp), contentAlignment = Alignment.Center) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            modifier = Modifier
-                .fillMaxWidth()
-                .glass(RoundedCornerShape(30.dp))
-                .padding(vertical = 26.dp, horizontal = 18.dp)
-        ) {
-            T("ПОДПИСКА НЕ АКТИВНА", 19, font = Th.title, color = Th.crimson, tracking = 3f, align = TextAlign.Center)
-            Spacer(Modifier.height(8.dp))
-            T(
-                "Доступ откроется, как только подписка будет оплачена. Баланс общий с сайтом и ботом.",
-                13, color = Th.muted, align = TextAlign.Center
-            )
-            if (s != null) {
+                T("Ключ создастся автоматически. Telegram не нужен.", 13, color = Th.muted, align = TextAlign.Center)
                 Spacer(Modifier.height(14.dp))
-                T("Баланс: " + s.optInt("balance") + " ₽", 16, color = Th.goldLight)
-                Spacer(Modifier.height(14.dp))
+                val shape = RoundedCornerShape(22.dp)
+                Box(Modifier.fillMaxWidth().glass(shape).tvFocusRing(shape).padding(14.dp)) {
+                    if (nick.isEmpty()) T("Никнейм", 17, color = Th.muted)
+                    BasicTextField(
+                        value = nick,
+                        onValueChange = { nick = it.take(48) },
+                        singleLine = true,
+                        textStyle = TextStyle(color = Th.text, fontSize = 17.sp, fontFamily = Th.body),
+                        cursorBrush = SolidColor(Th.goldLight),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                        keyboardActions = KeyboardActions(onDone = { model.registerTv(nick) }),
+                        modifier = Modifier.fillMaxWidth().focusRequester(fieldFocus)
+                    )
+                }
+                Spacer(Modifier.height(12.dp))
                 GlassButton(
-                    "Продлить с баланса · " + s.optInt("renew_price") + " ₽",
-                    tint = palette.main.copy(alpha = 0.30f),
-                    loading = model.busy
-                ) { model.renew() }
-                Spacer(Modifier.height(10.dp))
-                GlassButton("Пополнить на сайте", tint = Color.Black.copy(alpha = 0.22f)) {
-                    model.openFromState("topup_url")
+                    if (model.loginWaiting) "Создаём ключ…" else "Создать ключ",
+                    tint = Th.gold.copy(alpha = 0.22f),
+                    loading = model.loginWaiting,
+                    enabled = nick.isNotBlank()
+                ) { model.registerTv(nick) }
+                model.loginError?.let {
+                    Spacer(Modifier.height(8.dp))
+                    T(it, 13, color = Th.crimson, align = TextAlign.Center)
                 }
             }
-            Spacer(Modifier.height(10.dp))
-            GlassButton("Проверить снова", tint = Color.Black.copy(alpha = 0.22f)) { model.loadState() }
-
-            model.notice?.let {
-                Spacer(Modifier.height(10.dp))
-                T(it, 12, color = Th.goldLight, align = TextAlign.Center)
-            }
-            Spacer(Modifier.height(12.dp))
-            T(
-                "Выйти из аккаунта", 14, color = Th.muted,
-                modifier = Modifier.clickable { model.logout() }.padding(8.dp)
-            )
         }
     }
 }
@@ -293,97 +265,42 @@ private fun Avatar(glow: Color) {
     )
 }
 
-private fun accountRows(s: JSONObject): List<Pair<String, String>> {
-    val rows = mutableListOf<Pair<String, String>>()
-    val days = s.optInt("days_left", 0)
-    val exp = s.optString("expires_at")
-    val lifetime = days > 3000 || exp.startsWith("01.01.2099")
-    rows.add("Баланс" to (s.optInt("balance").toString() + " ₽"))
-    rows.add("Подписка до" to (if (lifetime) "Бессрочно" else exp.ifBlank { "—" }))
-    if (!lifetime && days > 0) rows.add("Осталось" to "$days дн.")
-    rows.add("Устройства" to (s.optInt("slots_used").toString() + " из " + s.optInt("slots_total")))
-    rows.add("Продление" to (s.optInt("renew_price").toString() + " ₽"))
-    val tier = s.optJSONObject("loyalty")?.optString("tier").orEmpty()
-    if (tier.isNotBlank()) rows.add("Статус" to tier)
-    return rows
-}
-
 @Composable
 private fun ProfileScreen(model: AppModel, palette: Palette, version: String) {
-    val s = model.state
-    Column(
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp)
-            .padding(top = 14.dp, bottom = 20.dp)
+    val profileFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { profileFocus.requestFocus() }
+    Row(
+        modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(20.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
-            modifier = Modifier
-                .fillMaxWidth()
+            modifier = Modifier.weight(0.8f)
                 .glass(RoundedCornerShape(30.dp))
                 .padding(vertical = 22.dp, horizontal = 12.dp)
         ) {
             Avatar(palette.glow)
             Spacer(Modifier.height(14.dp))
-            T(
-                s?.optString("client_name").orEmpty().ifBlank { if (BuildConfig.TEAM) "Команда" else "BossTriad" },
-                26, font = Th.hero, brush = Th.goldBrush, maxLines = 1
-            )
+            T(model.tvName, 26, font = Th.hero, brush = Th.goldBrush, maxLines = 1)
+            Spacer(Modifier.height(6.dp))
+            T("Семейный доступ", 15, color = Th.goldLight)
+            T("Бессрочно", 14, color = Th.muted)
         }
-
-        if (s != null) {
-            InfoCard("АККАУНТ", accountRows(s))
-            GlassButton(
-                "Продлить с баланса",
-                tint = palette.main.copy(alpha = 0.30f),
-                loading = model.busy
-            ) { model.renew() }
-            GlassButton("Пополнить на сайте", tint = Color.Black.copy(alpha = 0.22f)) {
-                model.openFromState("topup_url")
+        Column(
+            Modifier.weight(1.2f).fillMaxHeight().verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            val statusText = when (model.status) {
+                VpnStatus.On -> "Подключено"
+                VpnStatus.Connecting -> "Подключение"
+                VpnStatus.Disconnecting -> "Отключение"
+                VpnStatus.Off -> "Отключено"
             }
-            model.notice?.let {
-                T(it, 13, color = Th.goldLight, align = TextAlign.Center, modifier = Modifier.fillMaxWidth())
-            }
-        }
-
-        val statusText = when (model.status) {
-            VpnStatus.On -> "Подключено"
-            VpnStatus.Connecting -> "Подключение"
-            VpnStatus.Disconnecting -> "Отключение"
-            VpnStatus.Off -> "Отключено"
-        }
-        val connection = mutableListOf("Протокол" to (if (BuildConfig.TEAM || model.keyType == "cdn") "VLESS · CDN" else "AmneziaWG"), "Режим" to model.mode.title, "Статус" to statusText)
-        val keyName = model.keys.firstOrNull { it.id == model.selectedKey }?.name.orEmpty()
-        if (keyName.isNotBlank()) connection.add("Ключ" to keyName)
-        val location = s?.optString("location").orEmpty()
-        if (location.isNotBlank()) connection.add("Локация" to location)
-        InfoCard("СОЕДИНЕНИЕ", connection)
-        if (model.keys.size > 1) {
-            GlassButton("Сменить ключ", tint = palette.main.copy(alpha = 0.30f)) { model.openKeys() }
-        }
-
-        InfoCard(
-            "УМНЫЙ РЕЖИМ",
-            listOf("Напрямую (приложения)" to (if (model.directApps.isEmpty()) "нет" else model.directApps.size.toString()))
-        )
-        GlassButton("Приложения напрямую", tint = palette.main.copy(alpha = 0.30f)) { model.appsPage = true }
-        T(
-            "Выбранные приложения в «Умном» режиме обходят VPN целиком, как и российские сайты.",
-            12, color = Th.muted, align = TextAlign.Center, modifier = Modifier.fillMaxWidth()
-        )
-        InfoCard("ПРИЛОЖЕНИЕ", listOf("Версия" to version))
-
-        GlassButton("Написать в поддержку", tint = Th.telegram.copy(alpha = 0.26f)) {
-            model.open("https://t.me/S1llonGOD")
-        }
-        if (!BuildConfig.TEAM) {
-            T(
-                "Выйти из аккаунта", 14, color = Th.muted, align = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth().clickable { model.logout() }.padding(vertical = 10.dp)
-            )
+            InfoCard("СОЕДИНЕНИЕ", listOf("Протокол" to "VLESS · CDN", "Режим" to model.mode.title, "Статус" to statusText))
+            InfoCard("УМНЫЙ РЕЖИМ", listOf("Напрямую (приложения)" to (if (model.directApps.isEmpty()) "нет" else model.directApps.size.toString())))
+            GlassButton("Приложения напрямую", tint = palette.main.copy(alpha = 0.30f), modifier = Modifier.focusRequester(profileFocus)) { model.appsPage = true }
+            InfoCard("ПРИЛОЖЕНИЕ", listOf("Версия" to version))
         }
     }
 }

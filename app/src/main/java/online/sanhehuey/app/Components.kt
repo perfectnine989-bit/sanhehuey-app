@@ -9,6 +9,11 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -44,6 +49,14 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlin.math.sin
+
+/** TV D-pad focus: additional gold outline only while focused. */
+@Composable
+fun Modifier.tvFocusRing(shape: Shape): Modifier {
+    var focused by remember { mutableStateOf(false) }
+    return this.onFocusChanged { focused = it.hasFocus }
+        .border(2.dp, if (focused) Th.goldLight else Color.Transparent, shape)
+}
 
 private val textShadow = Shadow(Color.Black.copy(alpha = 0.9f), Offset.Zero, 12f)
 
@@ -140,6 +153,7 @@ fun <I> GlassSegmented(
                     modifier = Modifier
                         .width(segW)
                         .height(height)
+                        .tvFocusRing(RoundedCornerShape(corner))
                         .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
                             onSelect(item)
                         }
@@ -197,6 +211,7 @@ fun GlassButton(
         modifier = modifier
             .fillMaxWidth()
             .glass(RoundedCornerShape(50), tint)
+            .tvFocusRing(RoundedCornerShape(50))
             .clickable(enabled = enabled && !loading, onClick = onClick)
             .padding(vertical = 14.dp, horizontal = 16.dp)
     ) {

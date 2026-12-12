@@ -16,8 +16,8 @@ android {
         applicationId = "online.sanhehuey.tv"
         minSdk = 24
         targetSdk = 36
-        versionCode = 5
-        versionName = "2.3-tv"
+        versionCode = 6
+        versionName = "2.4-tv"
         val tvSecret = System.getenv("SANHEHUEY_TV_SECRET").orEmpty()
         require(tvSecret.all { it.code in 33..126 }) { "TV secret must be printable ASCII without spaces" }
         buildConfigField("String", "TV_SECRET", "\"" + tvSecret.replace("\\", "\\\\").replace("\"", "\\\"") + "\"")
