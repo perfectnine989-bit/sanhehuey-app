@@ -13,17 +13,19 @@ android {
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "online.sanhehuey.app"
+        applicationId = "online.sanhehuey.tv"
         minSdk = 24
         targetSdk = 36
         versionCode = 5
-        versionName = "2.3"
-        if (teamBuild) applicationId = "online.sanhehuey.team"
+        versionName = "2.3-tv"
+        val tvSecret = System.getenv("SANHEHUEY_TV_SECRET").orEmpty()
+        require(tvSecret.all { it.code in 33..126 }) { "TV secret must be printable ASCII without spaces" }
+        buildConfigField("String", "TV_SECRET", "\"" + tvSecret.replace("\\", "\\\\").replace("\"", "\\\"") + "\"")
         buildConfigField("boolean", "TEAM", teamBuild.toString())
         buildConfigField("String", "TEAM_API", "\"" + teamProp("teamApi") + "\"")
         buildConfigField("String", "TEAM_HOST", "\"" + teamProp("teamHost") + "\"")
         buildConfigField("String", "TEAM_SECRET", "\"" + teamProp("teamSecret") + "\"")
-        manifestPlaceholders["appLabel"] = if (teamBuild) "SanHeHuey Team" else "СанХэХуэй"
+        manifestPlaceholders["appLabel"] = "SanHeHuey TV"
         // ядро Xray весит много, поэтому только современные телефоны
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }

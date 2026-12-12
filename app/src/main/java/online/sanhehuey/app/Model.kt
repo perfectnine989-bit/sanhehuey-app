@@ -1,5 +1,4 @@
 package online.sanhehuey.app
-
 import android.content.Context
 import android.content.Intent
 import android.net.TrafficStats
@@ -17,12 +16,8 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.net.InetSocketAddress
 import java.net.Socket
-
 enum class Screen { Loading, Login, Gate, Keys, Main }
-
-/** Ключ аккаунта. inUse — занят каким-то устройством, mine — именно этим, by — название занявшего устройства. */
 data class KeyItem(val id: String, val name: String, val inUse: Boolean, val mine: Boolean, val by: String)
-
 class AppModel(private val ctx: Context, private val scope: CoroutineScope) {
     var screen by mutableStateOf(Screen.Loading)
     var status by mutableStateOf(VpnStatus.Off)
@@ -34,8 +29,6 @@ class AppModel(private val ctx: Context, private val scope: CoroutineScope) {
     var connectedAt by mutableStateOf(0L)
     var busy by mutableStateOf(false)
     var notice by mutableStateOf<String?>(null)
-
-    // выбор ключа
     var keys by mutableStateOf<List<KeyItem>>(emptyList())
     var selectedKey by mutableStateOf(Store.keyId(ctx))
     var keyBusy by mutableStateOf(false)
@@ -43,115 +36,107 @@ class AppModel(private val ctx: Context, private val scope: CoroutineScope) {
     var keysError by mutableStateOf<String?>(null)
     var keysFromProfile by mutableStateOf(false)
     private var keysSupported = false
-
-    // приложения для «Умного» режима
     var appsPage by mutableStateOf(false)
     var directApps by mutableStateOf(Store.directApps(ctx))
     private var appliedApps: Set<String> = emptySet()
-
-    /** Тип ключа аккаунта: "cdn" или "awg" (по ответу сервера). */
     val keyType: String get() = state?.optString("key_type").orEmpty().ifBlank { "awg" }
-
     var down by mutableStateOf(0.0)
     var up by mutableStateOf(0.0)
     var ping by mutableStateOf<Int?>(null)
-
     var requestVpnPermission: ((Intent) -> Unit)? = null
     private var pendingConfig: String? = null
     private var pendingCdn: JSONObject? = null
     private var cdnNode: String? = null
     private var loginJob: Job? = null
+    private var lastRefreshAt: Long = 0L
+    private var lastNetErr: String? = null
+    private fun describe(e: Throwable): String =
+        (e::class.java.simpleName + ": " + (e.message ?: "")).take(120)
+    private fun errSuffix(): String = lastNetErr?.let { " ($it)" } ?: ""
+    var tvName by mutableStateOf(Store.tvName(ctx))
+        private set
 
-    // ---------- запуск ----------
+    fun registerTv(name: String) {
+        if (loginWaiting) return
+        val nick = name.trim()
+        if (nick.isEmpty() || nick.length > 48 || nick.any { it.isISOControl() }) {
+            loginError = "Введите никнейм (1–48 символов)"
+            return
+        }
+        scope.launch {
+            loginWaiting = true
+            loginError = null
+            val result = fetchTvConfig(nick)
+            loginWaiting = false
+            if (result != null) {
+                Store.saveTvName(ctx, nick)
+                tvName = nick
+                screen = Screen.Main
+            } else {
+                loginError = error ?: "Не удалось создать ключ"
+            }
+        }
+    }
+
+    private suspend fun fetchTvConfig(name: String): JSONObject? {
+        error = null
+        if (BuildConfig.TV_SECRET.isBlank()) {
+            error = "Эта сборка не настроена владельцем VPN"
+            return null
+        }
+        val r = withContext(Dispatchers.IO) {
+            runCatching { Api.tvConnect(BuildConfig.TV_SECRET, Store.tvDeviceId(ctx), name) }.getOrNull()
+        }
+        if (r == null) {
+            error = "Нет связи с сервером"
+            return null
+        }
+        if (!r.optBoolean("ok")) {
+            error = when (r.optString("reason")) {
+                "limit" -> "Сервер: достигнут лимит устройств"
+                "disabled" -> "Сервер: доступ отключён"
+                "bad_secret" -> "Сборка не авторизована на сервере"
+                else -> "Сервер не выдал ключ"
+            }
+            return null
+        }
+        val cdn = r.optJSONObject("cdn")
+        if (Cdn.parse(cdn) == null) {
+            error = "Сервер вернул некорректный VPN-ключ"
+            return null
+        }
+        return cdn
+    }
 
     fun start() {
         if (Vpn.isUp(ctx)) {
             status = VpnStatus.On
-            connectedAt = System.currentTimeMillis()
+            connectedAt = CdnVpnService.connectedAt.takeIf { it > 0L } ?: System.currentTimeMillis()
+            cdnNode = CdnVpnService.activeNode
         }
-        if (BuildConfig.TEAM) {
-            screen = Screen.Main // без входа: сразу главный экран
-        } else if (Store.token(ctx).isBlank()) {
-            screen = Screen.Login
-        } else {
-            loadState()
-        }
+        mode = Mode.Global
+        screen = if (tvName.isBlank()) Screen.Login else Screen.Main
         scope.launch { trafficLoop() }
     }
-
-    fun refresh() {
-        if (BuildConfig.TEAM) return
-        if (screen == Screen.Main || screen == Screen.Gate) loadState()
-    }
-
-    // ---------- вход через Telegram ----------
-
-    fun login() {
-        if (loginWaiting) return
-        loginJob = scope.launch {
-            loginError = null
-            loginWaiting = true
-            val res = withContext(Dispatchers.IO) { runCatching { Api.authStart() }.getOrNull() }
-            val code = res?.optString("code").orEmpty()
-            val url = res?.optString("bot_url").orEmpty()
-            if (code.isBlank() || url.isBlank()) {
-                loginWaiting = false
-                loginError = "Нет связи с сервером"
-                return@launch
-            }
-            open(url)
-            var done = false
-            var tries = 0
-            while (!done && tries < 90) {
-                tries++
-                delay(2000)
-                val st = withContext(Dispatchers.IO) {
-                    runCatching { Api.authStatus(code, Store.deviceId(ctx)) }.getOrNull()
-                } ?: continue
-                when (st.optString("status")) {
-                    "ok" -> {
-                        Store.saveToken(ctx, st.optString("token"))
-                        done = true
-                        loginWaiting = false
-                        loadState()
-                    }
-                    "limit" -> {
-                        done = true
-                        loginWaiting = false
-                        loginError = st.optString("message").ifBlank { "Достигнут лимит устройств" }
-                    }
-                    "no_account" -> {
-                        done = true
-                        loginWaiting = false
-                        loginError = "Аккаунт не найден. Оформи подписку на сайте или в боте, потом войди снова."
-                    }
-                }
-            }
-            if (!done) {
-                loginWaiting = false
-                loginError = "Время вышло. Попробуй ещё раз."
-            }
-        }
-    }
-
-    // ---------- состояние аккаунта и проверка подписки ----------
-
+    fun refresh() { /* TV does not use subscriber sessions. */ }
+    fun login() { /* Telegram login is disabled in this build. */ }
     private fun looksActive(s: JSONObject): Boolean {
         val days = s.optInt("days_left", 0)
         val exp = s.optString("expires_at")
         val lifetime = days > 3000 || exp.startsWith("01.01.2099")
         return s.optBoolean("active", lifetime || days > 0)
     }
-
     fun loadState() {
         scope.launch {
+            lastRefreshAt = System.currentTimeMillis()
             val token = Store.token(ctx)
-            val s = withContext(Dispatchers.IO) { runCatching { Api.state(token) }.getOrNull() }
+            val s = withContext(Dispatchers.IO) {
+                runCatching { Api.state(token) }.onFailure { lastNetErr = describe(it) }.getOrNull()
+            }
             if (s == null) {
-                // Сети нет: не выкидываем из аккаунта, показываем то, что уже было
                 if (screen == Screen.Loading) {
-                    notice = "Нет связи с сервером"
-                    screen = if (state != null) Screen.Main else Screen.Gate
+                    notice = "Нет связи с сервером" + errSuffix()
+                    screen = Screen.Main
                 }
                 return@launch
             }
@@ -166,9 +151,15 @@ class AppModel(private val ctx: Context, private val scope: CoroutineScope) {
             notice = null
             var active = looksActive(s)
             if (!active) {
-                // Последнее слово за сервером: если он выдаёт конфиг, подписка действует
-                val c = withContext(Dispatchers.IO) { runCatching { Api.config(token) }.getOrNull() }
-                active = c?.optBoolean("ok") == true
+                val c = withContext(Dispatchers.IO) {
+                    runCatching { Api.config(token) }.onFailure { lastNetErr = describe(it) }.getOrNull()
+                }
+                if (c == null) {
+                    notice = "Нет связи с сервером" + errSuffix()
+                    if (screen == Screen.Loading) screen = Screen.Main
+                    return@launch
+                }
+                active = c.optBoolean("ok")
             }
             if (active) {
                 refreshKeys(token)
@@ -179,7 +170,6 @@ class AppModel(private val ctx: Context, private val scope: CoroutineScope) {
             }
         }
     }
-
     fun renew() {
         if (busy) return
         scope.launch {
@@ -196,7 +186,6 @@ class AppModel(private val ctx: Context, private val scope: CoroutineScope) {
             }
         }
     }
-
     fun logout() {
         scope.launch {
             val token = Store.token(ctx)
@@ -215,32 +204,23 @@ class AppModel(private val ctx: Context, private val scope: CoroutineScope) {
             screen = Screen.Login
         }
     }
-
     fun open(url: String) {
         val target = url.ifBlank { "https://sanhehuey.online" }
         runCatching {
             ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(target)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         }
     }
-
     fun openFromState(key: String) = open(state?.optString(key).orEmpty())
-
-
-    // ---------- приложения для «Умного» режима ----------
-
     fun toggleDirectApp(pkg: String) {
         val next = directApps.toMutableSet()
         if (!next.add(pkg)) next.remove(pkg)
         directApps = next
         Store.saveDirectApps(ctx, next)
     }
-
     fun clearDirectApps() {
         directApps = emptySet()
         Store.saveDirectApps(ctx, emptySet())
     }
-
-    /** Закрыли список: если туннель уже поднят и список изменился — переподключаемся с новым. */
     fun closeApps() {
         appsPage = false
         if (status == VpnStatus.On && mode == Mode.Smart && directApps != appliedApps) {
@@ -250,13 +230,6 @@ class AppModel(private val ctx: Context, private val scope: CoroutineScope) {
             }
         }
     }
-
-    // ---------- выбор ключа ----------
-
-    /**
-     * Сервер — источник правды: какой ключ закреплён за этим устройством и кем заняты остальные.
-     * Если сервер не знает про ключи (старая версия API) — всё работает как раньше, без выбора.
-     */
     private suspend fun refreshKeys(token: String) {
         val r = withContext(Dispatchers.IO) {
             runCatching { Api.keys(token, Store.deviceId(ctx)) }.getOrNull()
@@ -286,10 +259,7 @@ class AppModel(private val ctx: Context, private val scope: CoroutineScope) {
         keys = list
         keysSupported = list.isNotEmpty()
         if (!keysSupported) return
-
         var server = r.optString("selected").ifBlank { list.firstOrNull { it.mine }?.id.orEmpty() }
-
-        // Единственный свободный ключ выбираем сами
         if (server.isBlank() && list.size == 1 && !list[0].inUse) {
             val sel = withContext(Dispatchers.IO) {
                 runCatching {
@@ -298,7 +268,6 @@ class AppModel(private val ctx: Context, private val scope: CoroutineScope) {
             }
             if (sel?.optBoolean("ok") == true) server = list[0].id
         }
-
         val local = Store.keyId(ctx)
         if (server != local) {
             Store.saveKeyId(ctx, server)
@@ -313,10 +282,8 @@ class AppModel(private val ctx: Context, private val scope: CoroutineScope) {
             }
         }
     }
-
     private fun deviceName(): String =
         (android.os.Build.MANUFACTURER.orEmpty() + " " + android.os.Build.MODEL.orEmpty()).trim().ifBlank { "Android" }
-
     fun openKeys() {
         keysFromProfile = true
         keysError = null
@@ -326,13 +293,11 @@ class AppModel(private val ctx: Context, private val scope: CoroutineScope) {
             screen = Screen.Keys
         }
     }
-
     fun closeKeys() {
         keyTakeover = null
         keysFromProfile = false
         if (selectedKey.isNotBlank()) screen = Screen.Main
     }
-
     fun pickKey(item: KeyItem, force: Boolean = false) {
         if (keyBusy) return
         if (item.inUse && !item.mine && !force) {
@@ -374,9 +339,6 @@ class AppModel(private val ctx: Context, private val scope: CoroutineScope) {
             }
         }
     }
-
-    // ---------- туннель ----------
-
     fun toggle() {
         when (status) {
             VpnStatus.On -> scope.launch { disconnectNow() }
@@ -384,7 +346,6 @@ class AppModel(private val ctx: Context, private val scope: CoroutineScope) {
             else -> {}
         }
     }
-
     fun selectMode(m: Mode) {
         if (m == mode) return
         mode = m
@@ -396,101 +357,35 @@ class AppModel(private val ctx: Context, private val scope: CoroutineScope) {
             }
         }
     }
-
     private suspend fun disconnectNow() {
         status = VpnStatus.Disconnecting
         withContext(Dispatchers.IO) { runCatching { Vpn.disconnect(ctx) } }
         status = VpnStatus.Off
         connectedAt = 0L
+        cdnNode = null
     }
-
     private fun connect() {
+        if (status != VpnStatus.Off || tvName.isBlank()) return
         scope.launch {
             error = null
             status = VpnStatus.Connecting
-            if (BuildConfig.TEAM) {
-                connectTeam()
-                return@launch
-            }
-            val key = if (keysSupported) Store.keyId(ctx) else ""
-            val c = withContext(Dispatchers.IO) {
-                runCatching {
-                    if (key.isNotBlank()) Api.config(Store.token(ctx), Store.deviceId(ctx), key)
-                    else Api.config(Store.token(ctx))
-                }.getOrNull()
-            }
-            if (c == null) {
+            pendingCdn = null
+            pendingConfig = null
+            val cdn = fetchTvConfig(tvName)
+            if (cdn == null) {
                 status = VpnStatus.Off
-                error = "Нет связи с сервером"
                 return@launch
             }
-            if (!c.optBoolean("ok")) {
-                status = VpnStatus.Off
-                loadState()
-                return@launch
-            }
-            if (c.optString("type") == "cdn") {
-                pendingCdn = c.optJSONObject("cdn")
-                pendingConfig = null
+            pendingCdn = cdn
+            val prepare = VpnService.prepare(ctx)
+            if (prepare != null) {
+                val ask = requestVpnPermission
+                if (ask != null) ask(prepare) else status = VpnStatus.Off
             } else {
-                pendingCdn = null
-                pendingConfig = c.optString("config")
-            }
-            askVpnAndStart()
-        }
-    }
-
-    private fun askVpnAndStart() {
-        val prepare = VpnService.prepare(ctx)
-        if (prepare != null) {
-            val ask = requestVpnPermission
-            if (ask != null) ask(prepare) else status = VpnStatus.Off
-        } else {
-            startTunnel()
-        }
-    }
-
-    /**
-     * Сборка для команды: устройство регистрируется на сервере по общему ключу приложения
-     * (лимит устройств и отзыв доступа — на сервере). Если сервер недоступен, берём последний сохранённый ключ.
-     */
-    private suspend fun connectTeam() {
-        val r = withContext(Dispatchers.IO) {
-            runCatching { Api.teamConnect(BuildConfig.TEAM_SECRET, Store.deviceId(ctx), deviceName()) }.getOrNull()
-        }
-        var payload: JSONObject? = null
-        if (r != null) {
-            if (r.optBoolean("ok")) {
-                payload = r.optJSONObject("cdn")
-                Store.saveTeamCdn(ctx, payload?.toString().orEmpty())
-            } else {
-                val reason = r.optString("reason")
-                if (reason == "limit" || reason == "disabled" || reason == "bad_secret") {
-                    Store.saveTeamCdn(ctx, "")
-                    status = VpnStatus.Off
-                    error = when (reason) {
-                        "limit" -> "Достигнут лимит устройств. Напиши администратору."
-                        "disabled" -> "Доступ закрыт администратором."
-                        else -> "Это приложение больше не действует. Получи новую версию."
-                    }
-                    return
-                }
+                startTunnel()
             }
         }
-        if (payload == null) {
-            val cached = Store.teamCdn(ctx)
-            if (cached.isNotBlank()) payload = runCatching { JSONObject(cached) }.getOrNull()
-        }
-        if (payload == null) {
-            status = VpnStatus.Off
-            error = "Нет связи с сервером"
-            return
-        }
-        pendingCdn = payload
-        pendingConfig = null
-        askVpnAndStart()
     }
-
     fun onVpnPermission(granted: Boolean) {
         if (granted) {
             startTunnel()
@@ -499,7 +394,6 @@ class AppModel(private val ctx: Context, private val scope: CoroutineScope) {
             error = "Нужно разрешение на VPN"
         }
     }
-
     private fun startTunnel() {
         val raw = pendingConfig
         val cdn = pendingCdn
@@ -514,12 +408,17 @@ class AppModel(private val ctx: Context, private val scope: CoroutineScope) {
                     if (cdn != null) {
                         val info = Cdn.parse(cdn) ?: throw IllegalStateException("Некорректный CDN-ключ с сервера")
                         val ranked = Cdn.rank(info, Store.cdnNodes(ctx))
-                        if (ranked.isEmpty()) throw IllegalStateException("Ни один адрес Cloudflare не отвечает. Проверь интернет.")
+                        val candidates = if (ranked.isNotEmpty()) {
+                            ranked.take(3).map { it.first }
+                        } else {
+                            (Store.cdnNodes(ctx) + listOf(info.host)).distinct().take(3)
+                        }
                         var started: String? = null
                         var lastFail: Throwable? = null
-                        for ((node, _) in ranked.take(3)) {
+                        val mtu = Vpn.optimalMtu(ctx)
+                        for (node in candidates) {
                             try {
-                                Vpn.connectCdn(ctx, Cdn.xrayConfig(info, node), mode == Mode.Smart)
+                                Vpn.connectCdn(ctx, Cdn.xrayConfig(info, node, mtu), mode == Mode.Smart, node, mtu)
                                 started = node
                                 break
                             } catch (e: Throwable) {
@@ -528,7 +427,7 @@ class AppModel(private val ctx: Context, private val scope: CoroutineScope) {
                         }
                         if (started == null) throw (lastFail ?: IllegalStateException("не удалось подключиться"))
                         cdnNode = started
-                        Store.saveCdnNodes(ctx, ranked.take(3).map { it.first })
+                        if (ranked.isNotEmpty()) Store.saveCdnNodes(ctx, ranked.take(3).map { it.first })
                     } else {
                         cdnNode = null
                         Vpn.connect(ctx, Routes.apply(ctx, raw!!, mode))
@@ -539,7 +438,7 @@ class AppModel(private val ctx: Context, private val scope: CoroutineScope) {
             if (failure == null) {
                 appliedApps = Store.directApps(ctx)
                 status = VpnStatus.On
-                connectedAt = System.currentTimeMillis()
+                connectedAt = CdnVpnService.connectedAt.takeIf { it > 0L } ?: System.currentTimeMillis()
             } else {
                 android.util.Log.e("SanHeHuey", "connect failed", failure)
                 status = VpnStatus.Off
@@ -548,15 +447,19 @@ class AppModel(private val ctx: Context, private val scope: CoroutineScope) {
             }
         }
     }
-
-    // ---------- скорость и пинг ----------
-
     private suspend fun trafficLoop() {
         var rx = TrafficStats.getTotalRxBytes()
         var tx = TrafficStats.getTotalTxBytes()
         var tick = 0
         while (true) {
             delay(1000)
+            if (status == VpnStatus.On && !Vpn.isUp(ctx)) {
+                status = VpnStatus.Off
+                connectedAt = 0L
+                cdnNode = null
+                ping = null
+                tick = 0
+            }
             val r = TrafficStats.getTotalRxBytes()
             val t = TrafficStats.getTotalTxBytes()
             down = ((r - rx).coerceAtLeast(0L) * 8).toDouble() / 1_000_000.0
@@ -572,11 +475,9 @@ class AppModel(private val ctx: Context, private val scope: CoroutineScope) {
             }
         }
     }
-
     private fun measurePing(): Int? = runCatching {
         val started = System.nanoTime()
-        // у CDN приложение вне туннеля, поэтому меряем до узла Cloudflare, через который идёт соединение
-        val target = cdnNode ?: "1.1.1.1"
+        val target = cdnNode ?: CdnVpnService.activeNode ?: "1.1.1.1"
         Socket().use { it.connect(InetSocketAddress(target, 443), 2500) }
         ((System.nanoTime() - started) / 1_000_000L).toInt()
     }.getOrNull()
